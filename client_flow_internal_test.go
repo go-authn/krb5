@@ -275,7 +275,7 @@ func TestASRefusals(t *testing.T) {
 			return [][]byte{krbErrWire(t, CodePreauthRequired, []byte{1, 2, 3})}
 		}, "METHOD-DATA", ErrMalformed},
 		"hostile iteration count": {func(t *testing.T) [][]byte {
-			return [][]byte{preauthRequired(t, etypeInfo2(t, types.ETypeInfo2Entry{EType: 18, S2KParams: []byte{0xff, 0xff, 0xff, 0xff}}))}
+			return [][]byte{preauthRequired(t, etypeInfo2(t, types.ETypeInfo2Entry{EType: 18, S2KParams: []byte{0x00, 0x10, 0x00, 0x01}}))} // one over the default limit: a client without the cap still finishes
 		}, "PBKDF2 iterations", ErrClient},
 	} {
 		t.Run(name, func(t *testing.T) {
