@@ -3,6 +3,8 @@ module github.com/go-authn/krb5
 go 1.27.4
 
 require (
+	github.com/go-authn/directory v0.17.0
+	github.com/go-authn/kdc v0.13.0
 	github.com/jcmturner/gofork v1.7.6
 	github.com/jcmturner/gokrb5/v8 v8.4.4
 )
