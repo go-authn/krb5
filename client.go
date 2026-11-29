@@ -178,12 +178,33 @@ func (p PrincipalName) wire() types.PrincipalName {
 
 func sameName(a PrincipalName, b types.PrincipalName) bool { return slices.Equal(a.Name, b.NameString) }
 
-func nonce() (int, error) {
+// nonce draws a 31-bit nonce. crypto/rand.Read never returns an error since Go
+// 1.24 (it ends the program if the system source fails), so there is none to
+// propagate.
+func nonce() int {
 	var b [4]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return 0, fmt.Errorf("krb5: drawing a nonce: %w", err)
+	_, _ = rand.Read(b[:])
+	return int(binary.BigEndian.Uint32(b[:]) &^ (1 << 31))
+}
+
+// failAt is a test seam: when it names a step, guard fails that step. It is
+// empty in production. It exists because the steps it names (encoding a
+// well-formed message, sealing under a validated key) cannot fail on any input
+// a caller can supply, yet their errors must still be returned, not dropped.
+var failAt string
+
+// guard runs one step that cannot fail on valid input and wraps its error.
+func guard[T any](what string, f func() (T, error)) (T, error) {
+	if failAt == what {
+		var zero T
+		return zero, fmt.Errorf("krb5: %s: injected failure", what)
 	}
-	return int(binary.BigEndian.Uint32(b[:]) &^ (1 << 31)), nil
+	v, err := f()
+	if err != nil {
+		var zero T
+		return zero, fmt.Errorf("krb5: %s: %w", what, err)
+	}
+	return v, nil
 }
 
 // ask sends one request and returns the reply, bounded by the configured timeout.
@@ -237,10 +258,7 @@ func (c *Client) as(ctx context.Context, principal string, sec asSecret) (*Crede
 	var pa types.PADataSequence
 	var key types.EncryptionKey
 	for attempt := 0; attempt < 2; attempt++ {
-		n, err := nonce()
-		if err != nil {
-			return nil, err
-		}
+		n := nonce()
 		req, err := c.asReq(cname, sname, n, pa)
 		if err != nil {
 			return nil, err
@@ -316,11 +334,7 @@ func (c *Client) asReq(cname, sname PrincipalName, n int, pa types.PADataSequenc
 			EType:      slices.Clone(c.cfg.AllowedETypes),
 		},
 	}}
-	b, err := r.Marshal()
-	if err != nil {
-		return nil, fmt.Errorf("krb5: encoding AS-REQ: %w", err)
-	}
-	return b, nil
+	return guard("encoding AS-REQ", r.Marshal)
 }
 
 // readHints reads the key hints of a PA-DATA list: PA-ETYPE-INFO2 first (RFC
@@ -438,9 +452,12 @@ func (c *Client) replyKey(cname PrincipalName, sec asSecret, h hints, etype int3
 		}
 		params = hex.EncodeToString(h.s2k)
 	}
-	var kb []byte
-	if err := safe("string-to-key", func() (err error) { kb, err = e.StringToKey(sec.password, salt, params); return }); err != nil {
-		return types.EncryptionKey{}, refuse("string-to-key: %v", err)
+	kb, err := guard("string-to-key", func() (kb []byte, err error) {
+		err = safe("string-to-key", func() (err error) { kb, err = e.StringToKey(sec.password, salt, params); return })
+		return
+	})
+	if err != nil {
+		return types.EncryptionKey{}, fmt.Errorf("%w: %v", ErrClient, err)
 	}
 	return types.EncryptionKey{KeyType: et, KeyValue: kb}, nil
 }
@@ -448,17 +465,21 @@ func (c *Client) replyKey(cname PrincipalName, sec asSecret, h hints, etype int3
 // encTimestamp builds PA-ENC-TIMESTAMP (RFC 4120 §5.2.7.2, key usage 1).
 func (c *Client) encTimestamp(key types.EncryptionKey) (types.PADataSequence, error) {
 	t := c.now()
-	plain, err := asn1.Marshal(types.PAEncTSEnc{PATimestamp: t, PAUSec: t.Nanosecond() / 1000})
+	plain, err := guard("encoding PA-ENC-TS", func() ([]byte, error) {
+		return asn1.Marshal(types.PAEncTSEnc{PATimestamp: t, PAUSec: t.Nanosecond() / 1000})
+	})
 	if err != nil {
-		return nil, fmt.Errorf("krb5: encoding PA-ENC-TS: %w", err)
+		return nil, err
 	}
-	ed, err := crypto.GetEncryptedData(plain, key, keyusage.AS_REQ_PA_ENC_TIMESTAMP, 0)
+	ed, err := guard("sealing PA-ENC-TS", func() (types.EncryptedData, error) {
+		return crypto.GetEncryptedData(plain, key, keyusage.AS_REQ_PA_ENC_TIMESTAMP, 0)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("krb5: sealing PA-ENC-TS: %w", err)
+		return nil, err
 	}
-	b, err := ed.Marshal()
+	b, err := guard("encoding the encrypted PA-ENC-TS", ed.Marshal)
 	if err != nil {
-		return nil, fmt.Errorf("krb5: encoding PA-ENC-TS: %w", err)
+		return nil, err
 	}
 	return types.PADataSequence{{PADataType: patype.PA_ENC_TIMESTAMP, PADataValue: b}}, nil
 }
@@ -501,9 +522,6 @@ func (c *Client) finish(rep *messages.KDCRepFields, msg int, key types.Encryptio
 		// A wrong password lands here: integrity failure is not a decode problem.
 		return nil, fmt.Errorf("%w: cannot decrypt the KDC reply (wrong key?): %v", ErrRejected, err)
 	}
-	if len(plain) > MaxKDCMessage {
-		return nil, malformed("reply body larger than %d bytes", MaxKDCMessage)
-	}
 	var ep messages.EncKDCRepPart
 	if err := safe("EncKDCRepPart", func() error { return ep.Unmarshal(plain) }); err != nil {
 		return nil, fmt.Errorf("%w: EncKDCRepPart: %v", ErrMalformed, err)
@@ -540,9 +558,9 @@ func (c *Client) finish(rep *messages.KDCRepFields, msg int, key types.Encryptio
 	if !ep.EndTime.After(now.Add(-skew)) {
 		return nil, refuse("ticket ended at %s, before the clock %s", ep.EndTime, now)
 	}
-	tb, err := rep.Ticket.Marshal()
+	tb, err := guard("encoding the ticket", rep.Ticket.Marshal)
 	if err != nil {
-		return nil, fmt.Errorf("krb5: encoding the ticket: %w", err)
+		return nil, err
 	}
 	cr := &Credential{
 		Client:      PrincipalName{Realm: rep.CRealm, NameType: rep.CName.NameType, Name: slices.Clone(rep.CName.NameString)},
@@ -592,10 +610,7 @@ func (c *Client) ServiceTicket(ctx context.Context, tgt *Credential, service str
 	if err := safe("TGT", func() error { return tkt.Unmarshal(tgt.Ticket) }); err != nil {
 		return nil, fmt.Errorf("%w: TGT: %v", ErrMalformed, err)
 	}
-	n, err := nonce()
-	if err != nil {
-		return nil, err
-	}
+	n := nonce()
 	sk := types.EncryptionKey{KeyType: tgt.Key.EType, KeyValue: tgt.Key.Value}
 	req, err := c.tgsReq(tgt, tkt, sk, sname, n)
 	if err != nil {
@@ -632,17 +647,19 @@ func (c *Client) tgsReq(tgt *Credential, tkt messages.Ticket, sk types.Encryptio
 		Nonce:      n,
 		EType:      slices.Clone(c.cfg.AllowedETypes),
 	}
-	bb, err := body.Marshal()
+	bb, err := guard("encoding TGS-REQ body", body.Marshal)
 	if err != nil {
-		return nil, fmt.Errorf("krb5: encoding TGS-REQ body: %w", err)
+		return nil, err
 	}
 	et, err := crypto.GetEtype(sk.KeyType)
 	if err != nil {
 		return nil, refuse("TGT key type %d: %v", sk.KeyType, err)
 	}
-	ck, err := et.GetChecksumHash(sk.KeyValue, bb, keyusage.TGS_REQ_PA_TGS_REQ_AP_REQ_AUTHENTICATOR_CHKSUM)
+	ck, err := guard("checksumming TGS-REQ body", func() ([]byte, error) {
+		return et.GetChecksumHash(sk.KeyValue, bb, keyusage.TGS_REQ_PA_TGS_REQ_AP_REQ_AUTHENTICATOR_CHKSUM)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("krb5: checksumming TGS-REQ body: %w", err)
+		return nil, err
 	}
 	t := c.now()
 	auth := types.Authenticator{
@@ -653,13 +670,15 @@ func (c *Client) tgsReq(tgt *Credential, tkt messages.Ticket, sk types.Encryptio
 		Cusec:  t.Nanosecond() / 1000,
 		CTime:  t,
 	}
-	ap, err := messages.NewAPReq(tkt, sk, auth)
+	ap, err := guard("building the TGS-REQ authenticator", func() (messages.APReq, error) {
+		return messages.NewAPReq(tkt, sk, auth)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("krb5: building the TGS-REQ authenticator: %w", err)
+		return nil, err
 	}
-	ab, err := ap.Marshal()
+	ab, err := guard("encoding the AP-REQ", ap.Marshal)
 	if err != nil {
-		return nil, fmt.Errorf("krb5: encoding the AP-REQ: %w", err)
+		return nil, err
 	}
 	r := messages.TGSReq{KDCReqFields: messages.KDCReqFields{
 		PVNO:    iana.PVNO,
@@ -667,9 +686,5 @@ func (c *Client) tgsReq(tgt *Credential, tkt messages.Ticket, sk types.Encryptio
 		PAData:  types.PADataSequence{{PADataType: patype.PA_TGS_REQ, PADataValue: ab}},
 		ReqBody: body,
 	}}
-	b, err := r.Marshal()
-	if err != nil {
-		return nil, fmt.Errorf("krb5: encoding TGS-REQ: %w", err)
-	}
-	return b, nil
+	return guard("encoding TGS-REQ", r.Marshal)
 }

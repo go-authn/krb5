@@ -170,9 +170,6 @@ func roundTrip(ctx context.Context, dial kdcDialer, addr string, req []byte, tcp
 
 // tooBig reports whether reply is a KRB-ERROR with code RESPONSE_TOO_BIG.
 func tooBig(reply []byte) bool {
-	if len(reply) == 0 || reply[0] != tagKRBError {
-		return false
-	}
 	e, _, err := decodeKRBError(reply)
 	return err == nil && e.Code == CodeResponseTooBig
 }
