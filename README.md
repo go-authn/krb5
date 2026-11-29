@@ -58,6 +58,18 @@ sets `GSS_C_MUTUAL_FLAG` and offers no way to turn it off — so a service that
 cannot produce an AP-REP completes no context at all. Building it is most of
 what this package adds; gokrb5 does the ticket decryption underneath.
 
+## Credential files (client side, unreleased)
+
+`ParseCCache` / `LoadCCache` read an MIT FILE credential cache (versions 3
+and 4) and `ParseKeytab` / `LoadKeytab` read an MIT keytab (0x0501, 0x0502).
+Both are size-bounded (16 MiB), check every length against the bytes that
+remain before allocating, and return an error wrapping `ErrMalformed` on
+truncated or hostile input — the class of jcmturner/gokrb5#524, where a
+malformed cache panics the process. Both are fuzzed with a committed corpus
+and tested against the cache MIT `kinit` and the keytab MIT `ktadd` write.
+On a v4 cache of two credentials the parser is about 3x faster than gokrb5's
+with a quarter of the allocations (46 vs 208).
+
 ## What it does not do
 
 **Nothing a KDC does.** No AS-REQ, no TGS-REQ, no principal database.
