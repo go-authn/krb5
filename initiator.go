@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jcmturner/gofork/encoding/asn1"
 	"github.com/jcmturner/gokrb5/v8/crypto"
 	"github.com/jcmturner/gokrb5/v8/crypto/etype"
 	"github.com/jcmturner/gokrb5/v8/iana"
@@ -162,7 +163,9 @@ func (c *Client) Initiate(svc *Credential) (in *Initiator, err error) {
 		return nil, err
 	}
 	types.SetFlag(&ap.APOptions, flags.APOptionMutualRequired)
-	ab, err := guard("encoding the AP-REQ", ap.Marshal)
+	ab, err := guard("encoding the AP-REQ", func() ([]byte, error) {
+		return encodeAPReq(svc.Ticket, &ap)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +179,70 @@ func (c *Client) Initiate(svc *Credential) (in *Initiator, err error) {
 		cusec:      auth.Cusec,
 		cl:         c,
 	}, nil
+}
+
+// derTLV appends tag, the DER length of content and content to b.
+func derTLV(b []byte, tag byte, content []byte) []byte {
+	b = append(b, tag)
+	switch n := len(content); {
+	case n < 0x80:
+		b = append(b, byte(n))
+	case n <= 0xff:
+		b = append(b, 0x81, byte(n))
+	case n <= 0xffff:
+		b = append(b, 0x82, byte(n>>8), byte(n))
+	case n <= 0xffffff:
+		b = append(b, 0x83, byte(n>>16), byte(n>>8), byte(n))
+	default:
+		b = append(b, 0x84, byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+	}
+	return append(b, content...)
+}
+
+// derComplete reports whether b is exactly one DER element: a tag, a
+// definite length, and that many bytes, with nothing after them.
+func derComplete(b []byte) bool {
+	if len(b) < 2 || b[0]&0x1f == 0x1f {
+		return false
+	}
+	n, h := int(b[1]), 2
+	if n >= 0x80 {
+		k := n & 0x7f
+		if k == 0 || k > 3 || len(b) < 2+k {
+			return false
+		}
+		n = 0
+		for _, c := range b[2 : 2+k] {
+			n = n<<8 | int(c)
+		}
+		h += k
+	}
+	return len(b) == h+n
+}
+
+// encodeAPReq is [messages.APReq.Marshal] (RFC 4120 §5.5.1) with the ticket
+// taken as the DER the caller already holds instead of decoded and encoded
+// again, which was most of the allocations of building an AP-REQ. A ticket
+// that is not exactly one DER element goes through the library's encoder.
+func encodeAPReq(ticket []byte, ap *messages.APReq) ([]byte, error) {
+	if !derComplete(ticket) {
+		return ap.Marshal()
+	}
+	ed, err := asn1.Marshal(ap.EncryptedAuthenticator)
+	if err != nil {
+		return nil, fmt.Errorf("krb5: encoding the authenticator: %w", err)
+	}
+	opts := make([]byte, 0, 7)
+	opts = append(opts, 0x03, byte(len(ap.APOptions.Bytes)+1), byte((8-ap.APOptions.BitLength%8)%8))
+	opts = append(opts, ap.APOptions.Bytes...)
+	body := make([]byte, 0, len(ticket)+len(ed)+48)
+	body = derTLV(body, 0xa0, []byte{0x02, 0x01, byte(ap.PVNO)})
+	body = derTLV(body, 0xa1, []byte{0x02, 0x01, byte(ap.MsgType)})
+	body = derTLV(body, 0xa2, opts)
+	body = derTLV(body, 0xa3, ticket)
+	body = derTLV(body, 0xa4, ed)
+	seq := derTLV(make([]byte, 0, len(body)+6), 0x30, body)
+	return derTLV(make([]byte, 0, len(seq)+6), 0x6e, seq), nil
 }
 
 // Finish reads the acceptor's reply token and returns the established context.
