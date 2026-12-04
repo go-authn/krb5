@@ -17,6 +17,14 @@ import (
 // These benchmarks compare the client with gokrb5's on the same in-process
 // KDC (loopback, so the KDC's own work is in both numbers and the network is
 // not). Run single core, interleaved: -cpu 1 -count N.
+//
+// NOT like for like on the AP-REQ: our authenticator carries a fresh subkey
+// (RFC 4121 section 2 lets the initiator assert one; MIT does) and gokrb5's
+// spnego.NewKRB5TokenAPREQ builds its authenticator without one (gokrb5
+// v8.4.4 spnego/krb5Token.go:164-202), so ours does more work. Both flow
+// benchmarks keep client construction off the clock (ours is built once;
+// gokrb5's client caches tickets, so a fresh one is built per pass, with the
+// timer stopped) so every pass runs the AS and TGS exchanges.
 
 func gokrb5Client(b *testing.B, f *kdcFixture) *client.Client {
 	b.Helper()
@@ -103,7 +111,11 @@ func BenchmarkFlowGokrb5(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		// A gokrb5 client holds its ticket cache and Destroy leaves it unusable,
+		// so each pass needs a fresh one; its construction is off the clock.
+		b.StopTimer()
 		cl := gokrb5Client(b, f)
+		b.StartTimer()
 		if err := cl.Login(); err != nil {
 			b.Fatal(err)
 		}

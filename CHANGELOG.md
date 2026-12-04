@@ -16,7 +16,15 @@ The client side.
   later AP-REQs refused with a skew error.
 - Verifier errors (`VerifyMIC`, `Unwrap`, `Unseal`) are the bare `ErrBadMIC` in
   both roles.
-- Benchmarks against gokrb5 in `bench_client_internal_test.go`.
+- Benchmarks against gokrb5 in `bench_client_internal_test.go` (allocation
+  counts; see the README for what is and is not like for like).
+- Known limits, listed in the README under "The client side" and tracked in
+  [issue 39](https://github.com/go-authn/krb5/issues/39): a `Context` does no
+  replay detection (sequence number 0 out, received sequence never checked, so
+  an exact replay of a signed token is accepted within a context); a negative
+  AP-REP sequence number is refused; non-AES session keys get RFC 4121 tokens
+  when allowed; either mechanism OID is accepted on input; a keytab miss can
+  name the key version and type in its error.
 
 ## v0.5.2
 
