@@ -44,7 +44,8 @@ func TestDERComplete(t *testing.T) {
 	}{
 		{"empty", nil, false},
 		{"one byte", []byte{0x61}, false},
-		{"high tag number form", []byte{0x7f, 0x00}, false},
+		{"not a Ticket tag", []byte{0x62, 0x00}, false},
+		{"universal tag", []byte{0x30, 0x00}, false},
 		{"empty element", []byte{0x61, 0x00}, true},
 		{"short form", append([]byte{0x61, 0x03}, long(3)...), true},
 		{"short form, trailing byte", append([]byte{0x61, 0x03}, long(4)...), false},

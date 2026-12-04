@@ -2,6 +2,7 @@ package krb5
 
 import (
 	"crypto/rand"
+	stdasn1 "encoding/asn1"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -203,25 +204,12 @@ func derTLV(b []byte, tag byte, content []byte) []byte {
 	return append(b, content...)
 }
 
-// derComplete reports whether b is exactly one DER element: a tag, a
-// definite length, and that many bytes, with nothing after them.
+// derComplete reports whether b is exactly one DER Ticket (APPLICATION 1):
+// a definite, minimal length and nothing after the element.
 func derComplete(b []byte) bool {
-	if len(b) < 2 || b[0]&0x1f == 0x1f {
-		return false
-	}
-	n, h := int(b[1]), 2
-	if n >= 0x80 {
-		k := n & 0x7f
-		if k == 0 || k > 3 || len(b) < 2+k {
-			return false
-		}
-		n = 0
-		for _, c := range b[2 : 2+k] {
-			n = n<<8 | int(c)
-		}
-		h += k
-	}
-	return len(b) == h+n
+	var rv stdasn1.RawValue
+	rest, err := stdasn1.Unmarshal(b, &rv)
+	return err == nil && len(rest) == 0 && rv.Class == stdasn1.ClassApplication && rv.Tag == 1
 }
 
 // encodeAPReq is [messages.APReq.Marshal] (RFC 4120 §5.5.1) with the ticket
