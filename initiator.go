@@ -41,6 +41,10 @@ var ErrMutualAuth = errors.New("krb5: mutual authentication failed")
 // (RFC 4121 §4.1).
 var tokIDKRBError = [2]byte{0x03, 0x00}
 
+// stampMaxLead bounds how far uniqueStamp may lead the clock, far under any
+// clock-skew allowance.
+const stampMaxLead = time.Second
+
 var (
 	stampMu   sync.Mutex
 	stampLast time.Time
@@ -51,12 +55,21 @@ var (
 // carry the same (ctime, cusec). The AP-REP proves itself by repeating that
 // pair (RFC 4120 §5.5.2), so a pair shared by two contexts would let the reply
 // to one be accepted by the other.
+//
+// Uniqueness only matters among contexts still waiting for their AP-REP, which
+// are built within moments of each other, so the stamp may lead now by at most
+// stampMaxLead. Past that (a clock that was ahead and has been corrected, or
+// a burst far beyond one per microsecond) it falls back to now: a stamp far in
+// the future would be refused by every acceptor with KRB_AP_ERR_SKEW. The
+// guarantee is per process: two processes can still draw the same pair.
 func uniqueStamp(now time.Time) time.Time {
 	stampMu.Lock()
 	defer stampMu.Unlock()
 	t := now.Truncate(time.Microsecond)
 	if !t.After(stampLast) {
-		t = stampLast.Add(time.Microsecond)
+		if next := stampLast.Add(time.Microsecond); next.Sub(t) <= stampMaxLead {
+			t = next
+		}
 	}
 	stampLast = t
 	return t

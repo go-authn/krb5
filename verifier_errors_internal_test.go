@@ -109,7 +109,7 @@ func TestVerifierErrorsAreBareForTheInitiator(t *testing.T) {
 	_, err = ictx.Unseal(sbad)
 	requireBare(t, "initiator Unseal corrupted", err, nil)
 	hbad := append([]byte(nil), sealed...)
-	hbad[4] ^= 1 // the clear header no longer matches the encrypted copy
+	hbad[15] ^= 1 // the sequence number: reaches the header comparison (byte 4 is EC, refused earlier by length)
 	_, err = ictx.Unseal(hbad)
 	requireBare(t, "initiator Unseal altered header", err, nil)
 }

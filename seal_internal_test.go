@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/jcmturner/gokrb5/v8/crypto"
@@ -92,6 +93,15 @@ func TestUnsealRefusesAnAlteredHeader(t *testing.T) {
 		if _, err := c.Unseal(tok); err == nil {
 			t.Errorf("a token with byte %d altered was accepted", off)
 		}
+	}
+	// These bytes (EC low byte, sequence number) pass every earlier check and
+	// reach the comparison of the clear header with the encrypted copy: that
+	// refusal must be the bare ErrBadMIC.
+	for _, off := range []int{5, 8, 15} {
+		tok := sealAsInitiator(t, c, []byte("secret"), 0)
+		tok[off] ^= 1
+		_, err := c.Unseal(tok)
+		requireBare(t, fmt.Sprintf("Unseal header byte %d altered", off), err, nil)
 	}
 }
 

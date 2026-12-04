@@ -56,9 +56,9 @@ func TestUniqueStamp(t *testing.T) {
 	if !b.Equal(base.Add(time.Microsecond)) || b.Nanosecond()/1000 != 0 || b.Second() != 6 {
 		t.Fatalf("the same microsecond gave %s, want the next one, across the second", b)
 	}
-	c := uniqueStamp(base.Add(-time.Hour)) // the clock stepped back
+	c := uniqueStamp(base.Add(-time.Millisecond)) // a small step back stays unique
 	if !c.After(b) {
-		t.Fatalf("a clock step back gave %s, not after %s", c, b)
+		t.Fatalf("a small clock step back gave %s, not after %s", c, b)
 	}
 	d := uniqueStamp(c.Add(time.Hour))
 	if !d.Equal(c.Add(time.Hour)) {
@@ -66,5 +66,29 @@ func TestUniqueStamp(t *testing.T) {
 	}
 	if got := uniqueStamp(d.Add(500 * time.Nanosecond)); !got.After(d) {
 		t.Fatalf("a sub-microsecond advance gave %s, not after %s", got, d)
+	}
+}
+
+// A clock that was ahead and is corrected must not leave later stamps in the
+// future: they would be refused with KRB_AP_ERR_SKEW.
+func TestUniqueStampRecoversFromAClockThatWasAhead(t *testing.T) {
+	stampMu.Lock()
+	saved := stampLast
+	stampLast = time.Time{}
+	stampMu.Unlock()
+	t.Cleanup(func() {
+		stampMu.Lock()
+		stampLast = saved
+		stampMu.Unlock()
+	})
+	now := time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)
+	uniqueStamp(now.Add(time.Hour)) // the clock was an hour ahead
+	got := uniqueStamp(now)         // and has been corrected
+	if !got.Equal(now) {
+		t.Fatalf("after the clock was corrected the stamp is %s, want %s", got, now)
+	}
+	// Still unique among a burst at the corrected time.
+	if next := uniqueStamp(now); !next.After(got) || next.Sub(now) > stampMaxLead {
+		t.Fatalf("burst stamp %s: want just after %s", next, got)
 	}
 }
