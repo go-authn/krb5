@@ -91,10 +91,12 @@ nothing is vendored. Not implemented: delegation and channel bindings.
   own sequence is covered by it; one that relies on GSS-level replay
   detection is not.
 - A negative AP-REP sequence number is refused by the initiator.
-- Session keys of non-AES types (rc4-hmac, des3) get RFC 4121 tokens when the
-  caller adds them to the allowed types, although that RFC
-  defines the tokens for the AES types and also covers des3 and rc4. The
-  acceptor has no such allow-list, so the limit is wider there.
+- Session keys of the older types (des3, rc4-hmac) get RFC 4121 tokens when
+  the caller adds them to the allowed types. RFC 4121 section 1 allows that
+  only when both peers know from context establishment that the other can
+  process those tokens, so a peer using the RFC 1964 or RFC 4757 tokens for
+  these types will not interoperate. The acceptor has no such allow-list, so
+  the limit is wider there.
 - Either Kerberos mechanism OID is accepted on input, whichever the peer used.
 - A keytab miss in the acceptor can name the key version and type it looked
   for in the error text.
