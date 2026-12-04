@@ -3,6 +3,7 @@ package krb5
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/jcmturner/gokrb5/v8/iana/flags"
@@ -31,6 +32,44 @@ func TestInitiateAllocationBound(t *testing.T) {
 	})
 	if n > 560 {
 		t.Fatalf("Initiate allocates %.0f times, bound 560", n)
+	}
+}
+
+func TestDERComplete(t *testing.T) {
+	long := func(n int) []byte { return bytes.Repeat([]byte{7}, n) }
+	cases := []struct {
+		name string
+		in   []byte
+		want bool
+	}{
+		{"empty", nil, false},
+		{"one byte", []byte{0x61}, false},
+		{"high tag number form", []byte{0x7f, 0x00}, false},
+		{"empty element", []byte{0x61, 0x00}, true},
+		{"short form", append([]byte{0x61, 0x03}, long(3)...), true},
+		{"short form, trailing byte", append([]byte{0x61, 0x03}, long(4)...), false},
+		{"short form, truncated", append([]byte{0x61, 0x03}, long(2)...), false},
+		{"indefinite length", []byte{0x61, 0x80, 0, 0}, false},
+		{"four length octets", append([]byte{0x61, 0x84, 0, 0, 0, 1}, long(1)...), false},
+		{"length octets cut off", []byte{0x61, 0x82, 0x01}, false},
+		{"one length octet", append([]byte{0x61, 0x81, 200}, long(200)...), true},
+		{"two length octets", append([]byte{0x61, 0x82, 0x01, 0x00}, long(256)...), true},
+		{"three length octets", append([]byte{0x61, 0x83, 0x01, 0x00, 0x00}, long(65536)...), true},
+		{"three length octets, short body", append([]byte{0x61, 0x83, 0x01, 0x00, 0x00}, long(65535)...), false},
+	}
+	for _, c := range cases {
+		if got := derComplete(c.in); got != c.want {
+			t.Errorf("%s: derComplete = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestEncodeAPReqReportsAMarshalFailure(t *testing.T) {
+	old := marshalASN1
+	marshalASN1 = func(any) ([]byte, error) { return nil, errors.New("boom") }
+	defer func() { marshalASN1 = old }()
+	if _, err := encodeAPReq([]byte{0x61, 0x00}, &messages.APReq{}); err == nil {
+		t.Fatal("a failing encoder was not reported")
 	}
 }
 

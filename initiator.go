@@ -181,6 +181,10 @@ func (c *Client) Initiate(svc *Credential) (in *Initiator, err error) {
 	}, nil
 }
 
+// marshalASN1 is asn1.Marshal, replaceable so that its failure, which no value
+// of the types encodeAPReq passes can produce, is something a test can force.
+var marshalASN1 = asn1.Marshal
+
 // derTLV appends tag, the DER length of content and content to b.
 func derTLV(b []byte, tag byte, content []byte) []byte {
 	b = append(b, tag)
@@ -228,7 +232,7 @@ func encodeAPReq(ticket []byte, ap *messages.APReq) ([]byte, error) {
 	if !derComplete(ticket) {
 		return ap.Marshal()
 	}
-	ed, err := asn1.Marshal(ap.EncryptedAuthenticator)
+	ed, err := marshalASN1(ap.EncryptedAuthenticator)
 	if err != nil {
 		return nil, fmt.Errorf("krb5: encoding the authenticator: %w", err)
 	}
