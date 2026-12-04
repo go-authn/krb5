@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jcmturner/gokrb5/v8/crypto"
@@ -39,6 +40,27 @@ var ErrMutualAuth = errors.New("krb5: mutual authentication failed")
 // tokIDKRBError is the token id of a KRB-ERROR sent in place of an AP-REP
 // (RFC 4121 §4.1).
 var tokIDKRBError = [2]byte{0x03, 0x00}
+
+var (
+	stampMu   sync.Mutex
+	stampLast time.Time
+)
+
+// uniqueStamp returns now at microsecond precision, moved forward by whole
+// microseconds when needed so that no two authenticators built by this process
+// carry the same (ctime, cusec). The AP-REP proves itself by repeating that
+// pair (RFC 4120 §5.5.2), so a pair shared by two contexts would let the reply
+// to one be accepted by the other.
+func uniqueStamp(now time.Time) time.Time {
+	stampMu.Lock()
+	defer stampMu.Unlock()
+	t := now.Truncate(time.Microsecond)
+	if !t.After(stampLast) {
+		t = stampLast.Add(time.Microsecond)
+	}
+	stampLast = t
+	return t
+}
 
 // Initiator is one context being opened: the AP-REQ has been built, the
 // acceptor's AP-REP has not been read yet. It is NOT safe for concurrent use,
@@ -82,6 +104,7 @@ func (c *Client) Initiate(svc *Credential) (in *Initiator, err error) {
 		return nil, refuse("session key of type %d is not allowed or the wrong size", svc.Key.EType)
 	}
 	now := c.now()
+	stamp := uniqueStamp(now)
 	if !svc.EndTime.IsZero() && !svc.EndTime.After(now.Add(-c.cfg.MaxSkew)) {
 		return nil, refuse("the service ticket ended at %s", svc.EndTime)
 	}
@@ -114,8 +137,8 @@ func (c *Client) Initiate(svc *Credential) (in *Initiator, err error) {
 		CRealm:    svc.Client.Realm,
 		CName:     svc.Client.wire(),
 		Cksum:     types.Checksum{CksumType: gssChecksumType, Checksum: ck},
-		Cusec:     now.Nanosecond() / 1000,
-		CTime:     now.Truncate(time.Second),
+		Cusec:     stamp.Nanosecond() / 1000,
+		CTime:     stamp.Truncate(time.Second),
 		SubKey:    subkey,
 		SeqNumber: int64(nonce()),
 	}

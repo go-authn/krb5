@@ -9,29 +9,39 @@ import (
 	"github.com/jcmturner/gokrb5/v8/types"
 )
 
-// The refusals of a Context name their cause: a caller reading the error can
-// tell a token that is not one from a signature that does not match.
+// The refusals of a Context are the bare ErrBadMIC in both roles: the text of a
+// verifier's error is visible to the sender of the token.
 
-func TestContextErrorsNameTheirCause(t *testing.T) {
+func TestContextRefusalsAreBare(t *testing.T) {
 	ictx, actx, _ := establish(t)
 	short := []byte{1, 2, 3}
 	for role, c := range map[string]*Context{"initiator": ictx, "acceptor": actx} {
 		t.Run(role, func(t *testing.T) {
 			var mt gssapi.MICToken
-			cause := mt.Unmarshal(short, c.initiator)
-			if cause == nil {
+			if mt.Unmarshal(short, c.initiator) == nil {
 				t.Fatal("gokrb5 accepted a 3-byte MIC token")
 			}
-			if err := c.VerifyMIC(nil, short); !errors.Is(err, ErrBadMIC) || !strings.Contains(err.Error(), cause.Error()) {
-				t.Errorf("VerifyMIC: %v, want it to carry %q", err, cause)
+			if err := c.VerifyMIC(nil, short); err != ErrBadMIC {
+				t.Errorf("VerifyMIC: %v, want the bare ErrBadMIC", err)
 			}
 			var wt gssapi.WrapToken
-			cause = wt.Unmarshal(short, c.initiator)
-			if cause == nil {
+			if wt.Unmarshal(short, c.initiator) == nil {
 				t.Fatal("gokrb5 accepted a 3-byte wrap token")
 			}
-			if _, err := c.Unwrap(short); !errors.Is(err, ErrBadMIC) || !strings.Contains(err.Error(), cause.Error()) {
-				t.Errorf("Unwrap: %v, want it to carry %q", err, cause)
+			if _, err := c.Unwrap(short); err != ErrBadMIC {
+				t.Errorf("Unwrap: %v, want the bare ErrBadMIC", err)
+			}
+			// A token that parses but does not verify.
+			good, err := c.MIC([]byte("m"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer := ictx
+			if c == ictx {
+				peer = actx
+			}
+			if err := peer.VerifyMIC([]byte("other"), good); err != ErrBadMIC {
+				t.Errorf("VerifyMIC mismatch: %v, want the bare ErrBadMIC", err)
 			}
 		})
 	}
