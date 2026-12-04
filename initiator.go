@@ -204,8 +204,10 @@ func derTLV(b []byte, tag byte, content []byte) []byte {
 	return append(b, content...)
 }
 
-// derComplete reports whether b is exactly one DER Ticket (APPLICATION 1):
-// a definite, minimal length and nothing after the element.
+// derComplete reports whether b is exactly one complete DER element carrying
+// the Ticket tag (APPLICATION 1): a definite, minimal length and nothing after
+// it. It does not look inside the element, so a ticket that decodes but is not
+// canonical (see [encodeAPReq]) still passes.
 func derComplete(b []byte) bool {
 	var rv stdasn1.RawValue
 	rest, err := stdasn1.Unmarshal(b, &rv)
@@ -215,7 +217,21 @@ func derComplete(b []byte) bool {
 // encodeAPReq is [messages.APReq.Marshal] (RFC 4120 §5.5.1) with the ticket
 // taken as the DER the caller already holds instead of decoded and encoded
 // again, which was most of the allocations of building an AP-REQ. A ticket
-// that is not exactly one DER element goes through the library's encoder.
+// that is not one complete DER element goes through the library's encoder.
+//
+// The ticket is forwarded byte for byte, as the KDC sent it (an MIT client does
+// the same). For a canonical ticket that is what the library would write; for a
+// ticket the library decodes but encodes differently (a UTF8String realm, an
+// explicit kvno 0, an extra trailing element) the AP-REQ differs from
+// APReq.Marshal's. Since v0.6.1 those bytes go out as received instead of
+// cleaned up; the acceptor decodes them either way. Whoever writes the
+// credential cache can therefore carry extra cleartext inside the ticket, up to
+// [MaxKDCMessage], to the acceptor; the client takes no decision from it. A test
+// pins the pass-through.
+//
+// The one-byte headers below (INTEGER, BIT STRING) hold only while the version
+// and message type are below 128 and the options fit in 126 bytes, which is
+// what [messages.NewAPReq] produces (5, 14, 4 bytes).
 func encodeAPReq(ticket []byte, ap *messages.APReq) ([]byte, error) {
 	if !derComplete(ticket) {
 		return ap.Marshal()
