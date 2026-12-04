@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.6.0
+
+The client side.
+
+- `ParseCCache`/`LoadCCache` and `ParseKeytab`/`LoadKeytab` read MIT credential
+  caches (v3, v4) and keytabs, bounded and fuzzed.
+- `NewClient` with `TGTWithPassword`, `TGTWithKeytab` and `ServiceTicket`: the
+  AS and TGS exchanges, with allow-listed etypes and bounded replies.
+- `Client.Initiate` and `Initiator.Finish`: the GSS-API initiator (RFC 4121),
+  mutual authentication checked against our own time and microseconds, and a
+  `Context` that works in both roles. Tested against MIT krb5 both ways.
+- The authenticator stamp is unique within a process but leads the clock by at
+  most one second, so a clock that was ahead and was corrected never leaves
+  later AP-REQs refused with a skew error.
+- Verifier errors (`VerifyMIC`, `Unwrap`, `Unseal`) are the bare `ErrBadMIC` in
+  both roles.
+- Benchmarks against gokrb5 in `bench_client_internal_test.go` (allocation
+  counts; see the README for what is and is not like for like).
+- Known limits, listed in the README under "The client side" and tracked in
+  [issue 39](https://github.com/go-authn/krb5/issues/39): a `Context` does no
+  replay detection (sequence number 0 out, received sequence never checked, so
+  an exact replay of a signed token is accepted within a context); a negative
+  AP-REP sequence number is refused; non-AES session keys get RFC 4121 tokens
+  when allowed; either mechanism OID is accepted on input; a keytab miss can
+  name the key version and type in its error.
+
 ## v0.5.2
 
 - `VerifyMIC`, `Unwrap` and `Unseal` no longer wrap the verifier's error: a

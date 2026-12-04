@@ -13,9 +13,8 @@ ctx, apRep, err := a.Accept(token)   // apRep goes back to the client
 fmt.Println(ctx.Principal())         // alice@EXAMPLE.ORG — an authenticated answer
 ```
 
-This is the **acceptor** half of Kerberos and only that half. It holds a
-keytab, verifies the AP-REQ a client presents, answers with the AP-REP that
-proves the service is genuine, and then signs and verifies messages under the
+The acceptor half holds a keytab (the client half is described below), verifies
+the AP-REQ a client presents, answers with the AP-REP that proves the service is genuine, and then signs and verifies messages under the
 session key. It never talks to a KDC and never issues a ticket, so whose
 tickets it accepts is somebody else's decision: MIT, Heimdal, Active Directory
 and FreeIPA all produce tickets it verifies.
@@ -58,7 +57,67 @@ sets `GSS_C_MUTUAL_FLAG` and offers no way to turn it off — so a service that
 cannot produce an AP-REP completes no context at all. Building it is most of
 what this package adds; gokrb5 does the ticket decryption underneath.
 
-## Credential files (client side, unreleased)
+## The client side (v0.6.0)
+
+```go
+c, _ := krb5.NewClient(krb5.ClientConfig{Realm: "EXAMPLE.ORG", KDCs: []string{"kdc.example.org:88"}})
+tgt, _ := c.TGTWithPassword(ctx, "alice", pw)          // AS exchange (or TGTWithKeytab)
+svc, _ := c.ServiceTicket(ctx, tgt, "nfs/host.example.org") // TGS exchange
+in, _ := c.Initiate(svc)                               // send in.Token()
+sc, _ := in.Finish(reply)                              // the acceptor's AP-REP
+```
+
+`Initiate` builds the RFC 4121 AP-REQ asking for mutual authentication,
+integrity and confidentiality, with a fresh subkey; `Finish` accepts the reply
+only if it decrypts under the ticket's session key and repeats our own time and
+microseconds, so an impostor without the service key is refused with
+`ErrMutualAuth`. The `Context` it returns signs, seals and checks in both roles
+(MIC, Wrap, Seal), but see the limit on replay below, and the context key is never of a type the credential could
+not itself use: the allow-list (AES by default) applies to the acceptor's subkey
+too. Every reply is size-bounded before it is decoded, and a panic in a gokrb5
+decoder becomes `ErrMalformed`. Tested against MIT krb5 in both directions.
+
+Messages and cryptography come from gokrb5, as in the acceptor and the KDC;
+nothing is vendored. Not implemented: delegation and channel bindings.
+
+**Limits of the context, tracked in
+[issue 39](https://github.com/go-authn/krb5/issues/39):**
+
+- **No replay protection inside a context.** Every token goes out with sequence
+  number 0 and the received sequence number is never checked (RFC 4121 §4.2.1
+  has the sender increment it after each token), so an exact replay of a signed
+  or sealed token is accepted by the same context. A protocol that carries its
+  own sequence is covered by it; one that relies on GSS-level replay
+  detection is not.
+- A negative AP-REP sequence number is refused by the initiator.
+- Session keys of non-AES types (rc4-hmac, des3) get RFC 4121 tokens when the
+  caller adds them to the allowed types, although that RFC defines the tokens
+  for the AES types.
+- Either Kerberos mechanism OID is accepted on input, whichever the peer used.
+- A keytab miss in the acceptor can name the key version and type the keytab
+  holds in the error text.
+
+Against gokrb5 on the same loopback KDC, allocations per operation (exact; no
+timing is published yet, the host was above the fleet's load limit and the idle
+benchmark host was unreachable):
+
+| Operation | ours | gokrb5 |
+|---|---|---|
+| AP-REQ build | 785 allocs, 41864 B | 701 allocs, 37576 B |
+| AS + TGS + AP-REQ | 8613 allocs, 620718 B | 8165 allocs, 408902 B |
+
+The AP-REQ rows are not like for like: our authenticator carries a fresh
+subkey and gokrb5's `spnego.NewKRB5TokenAPREQ` builds its authenticator without
+one (v8.4.4, `spnego/krb5Token.go:164-202`). The subkey is optional: RFC 4120
+§5.5.1 calls it the client's choice of key for this application session, used
+instead of the ticket's session key when present, and RFC 4121 §2 says the
+context key is then the initiator's subkey (or the acceptor's, if it asserts
+one), and the ticket's session key otherwise. We send one so that the context
+key is not the ticket's. The flow benchmarks keep client
+construction off the clock on both sides. The benchmark is
+`bench_client_internal_test.go`.
+
+## Credential files
 
 `ParseCCache` / `LoadCCache` read an MIT FILE credential cache (versions 3
 and 4) and `ParseKeytab` / `LoadKeytab` read an MIT keytab (0x0501, 0x0502).
@@ -72,14 +131,15 @@ with a quarter of the allocations (46 vs 208).
 
 ## What it does not do
 
-**Nothing a KDC does.** No AS-REQ, no TGS-REQ, no principal database.
+**Nothing a KDC does.** It asks a KDC for tickets but never issues one, and
+holds no principal database.
 
 `Unwrap` still refuses a SEALED token, with a distinct error: a caller reading
 an integrity-only token must not be handed ciphertext that reads like a
 message. Sealed tokens go through `Seal` and `Unseal`, which is `sec=krb5p`.
 
 **Acceptor subkeys.** It asserts none, so the context key is the subkey the
-initiator put in its authenticator — RFC 4121 §4.3 — which keeps the key usage
+initiator put in its authenticator — RFC 4121 §2 — which keeps the key usage
 numbers unambiguous on both sides.
 
 ## Dependencies and vulnerabilities
