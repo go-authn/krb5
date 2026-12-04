@@ -100,8 +100,11 @@ func (c *Context) SessionKeyType() int32 { return c.key.KeyType }
 func (c *Context) PeerSequence() uint64 { return c.peerSeq }
 
 // ErrBadMIC reports a message whose signature does not match. It is the only
-// answer a verifier gives: which of the length, the header, the sequence or
-// the checksum disagreed is not a client's business.
+// answer VerifyMIC, Unwrap and Unseal give once a token has the shape of one
+// and the key is involved: which of the length, the header or the checksum
+// disagreed is not a sender's business. Unseal also names a token that is too
+// short to hold a header, one that is not a wrap token, and one that is not
+// sealed; none of those depends on the key.
 var ErrBadMIC = errors.New("krb5: bad message signature")
 
 // VerifyMIC checks that msg was signed by the client on this context.
@@ -112,15 +115,10 @@ func (c *Context) VerifyMIC(msg, token []byte) error {
 	var mt gssapi.MICToken
 	// Verifier errors are never wrapped: the text of a verifier's error is
 	// attacker-visible, and must say nothing about the expected value.
-	if err := mt.Unmarshal(token, c.initiator); err != nil {
-		return ErrBadMIC
-	}
-	mt.Payload = msg
-	ok, err := mt.Verify(c.key, c.usages().signIn)
-	if err != nil {
-		return ErrBadMIC
-	}
-	if !ok {
+	// One condition: a token that does not parse and one that does not verify
+	// are the same answer, so they are one refusal.
+	mt.Payload = msg // Unmarshal leaves the payload alone
+	if mt.Unmarshal(token, c.initiator) != nil || !micVerifies(&mt, c.key, c.usages().signIn) {
 		return ErrBadMIC
 	}
 	return nil
@@ -155,20 +153,26 @@ var ErrSealed = errors.New("krb5: wrap token is sealed (sec=krb5p): read it with
 // Unwrap reads a wrap token the client sent and returns its payload.
 func (c *Context) Unwrap(token []byte) ([]byte, error) {
 	var wt gssapi.WrapToken
-	if err := wt.Unmarshal(token, c.initiator); err != nil {
-		return nil, ErrBadMIC
-	}
-	if wt.Flags&gssapi.MICTokenFlagSealed != 0 {
+	parseErr := wt.Unmarshal(token, c.initiator)
+	if parseErr == nil && wt.Flags&gssapi.MICTokenFlagSealed != 0 {
 		return nil, ErrSealed
 	}
-	ok, err := wt.Verify(c.key, c.usages().sealIn)
-	if err != nil {
-		return nil, ErrBadMIC
-	}
-	if !ok {
+	if parseErr != nil || !wrapVerifies(&wt, c.key, c.usages().sealIn) {
 		return nil, ErrBadMIC
 	}
 	return wt.Payload, nil
+}
+
+// micVerifies and wrapVerifies fold the verifier's error into its verdict, so
+// that no text of it can leave the package.
+func micVerifies(mt *gssapi.MICToken, key types.EncryptionKey, usage uint32) bool {
+	ok, err := mt.Verify(key, usage)
+	return err == nil && ok
+}
+
+func wrapVerifies(wt *gssapi.WrapToken, key types.EncryptionKey, usage uint32) bool {
+	ok, err := wt.Verify(key, usage)
+	return err == nil && ok
 }
 
 // Wrap packages msg in this side's role (acceptor or initiator), signed but not

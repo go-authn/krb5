@@ -34,9 +34,6 @@ var (
 	ErrNotSealed = errors.New("krb5: wrap token is not sealed")
 	// errShortToken reports bytes too short to be a wrap token at all.
 	errShortToken = errors.New("krb5: truncated wrap token")
-	// errHeaderMismatch reports a decrypted token whose trailing header copy
-	// does not match the one that arrived in the clear.
-	errHeaderMismatch = errors.New("krb5: wrap token header was altered")
 )
 
 // sealHeader is the 16 octets in front of a wrap token.
@@ -144,13 +141,13 @@ func (c *Context) Unseal(token []byte) ([]byte, error) {
 		return nil, ErrBadMIC
 	}
 	if len(plain) < sealHdrLen+int(h.ec) {
-		return nil, errShortToken
+		return nil, ErrBadMIC
 	}
 	// The trailing copy is the point: the header travelled in the clear, and
 	// only this comparison ties it to what was encrypted.
 	got := plain[len(plain)-sealHdrLen:]
 	if subtle.ConstantTimeCompare(got, h.marshal(0)) != 1 {
-		return nil, errHeaderMismatch
+		return nil, ErrBadMIC
 	}
 	return plain[:len(plain)-sealHdrLen-int(h.ec)], nil
 }

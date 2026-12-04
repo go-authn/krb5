@@ -127,9 +127,8 @@ func TestUnsealRefusesAPlaintextTooShortForItsOwnFiller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Unseal(append(h.marshal(0), cipher...)); !errors.Is(err, errShortToken) {
-		t.Errorf("err = %v, want errShortToken", err)
-	}
+	_, err = c.Unseal(append(h.marshal(0), cipher...))
+	requireBare(t, "Unseal short plaintext", err, nil)
 }
 
 func TestRotationIsItsOwnInverse(t *testing.T) {
