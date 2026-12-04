@@ -249,6 +249,10 @@ func TestInitiateRefusals(t *testing.T) {
 			if err == nil || in != nil || !errors.Is(err, tc.is) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("%v %v", in, err)
 			}
+			// each is refused by its own check, not by the recover behind them
+			if strings.Contains(err.Error(), "decoder panic") {
+				t.Errorf("refused by a panic: %v", err)
+			}
 		})
 	}
 	// a ticket with no end time is not refused for it
