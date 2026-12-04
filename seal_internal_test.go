@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/jcmturner/gokrb5/v8/crypto"
@@ -93,6 +94,15 @@ func TestUnsealRefusesAnAlteredHeader(t *testing.T) {
 			t.Errorf("a token with byte %d altered was accepted", off)
 		}
 	}
+	// These bytes (EC low byte, sequence number) pass every earlier check and
+	// reach the comparison of the clear header with the encrypted copy: that
+	// refusal must be the bare ErrBadMIC.
+	for _, off := range []int{5, 8, 15} {
+		tok := sealAsInitiator(t, c, []byte("secret"), 0)
+		tok[off] ^= 1
+		_, err := c.Unseal(tok)
+		requireBare(t, fmt.Sprintf("Unseal header byte %d altered", off), err, nil)
+	}
 }
 
 func TestUnsealRefusesEveryTruncation(t *testing.T) {
@@ -127,9 +137,8 @@ func TestUnsealRefusesAPlaintextTooShortForItsOwnFiller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Unseal(append(h.marshal(0), cipher...)); !errors.Is(err, errShortToken) {
-		t.Errorf("err = %v, want errShortToken", err)
-	}
+	_, err = c.Unseal(append(h.marshal(0), cipher...))
+	requireBare(t, "Unseal short plaintext", err, nil)
 }
 
 func TestRotationIsItsOwnInverse(t *testing.T) {

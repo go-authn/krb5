@@ -68,3 +68,48 @@ func TestVerifierErrorsAreBare(t *testing.T) {
 	_, err = c.Unseal(sbad)
 	requireBare(t, "Unseal corrupted", err, nil)
 }
+
+// The same five paths, in the initiator role: the acceptor signs and the
+// initiator verifies.
+func TestVerifierErrorsAreBareForTheInitiator(t *testing.T) {
+	ictx, actx, _ := establish(t)
+	msg := []byte("a message")
+
+	mic, err := actx.MIC(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]byte(nil), mic...)
+	for i := 16; i < len(bad); i++ {
+		bad[i] = 0
+	}
+	requireBare(t, "initiator VerifyMIC mismatch", ictx.VerifyMIC(msg, bad), mic[16:])
+	requireBare(t, "initiator VerifyMIC short", ictx.VerifyMIC(msg, mic[:5]), nil)
+
+	wrapped, err := actx.Wrap(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ec = 12
+	wbad := append([]byte(nil), wrapped...)
+	for i := len(wbad) - ec; i < len(wbad); i++ {
+		wbad[i] = 0
+	}
+	_, err = ictx.Unwrap(wbad)
+	requireBare(t, "initiator Unwrap mismatch", err, wrapped[len(wrapped)-ec:])
+	_, err = ictx.Unwrap(wrapped[:5])
+	requireBare(t, "initiator Unwrap short", err, nil)
+
+	sealed, err := actx.Seal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sbad := append([]byte(nil), sealed...)
+	sbad[len(sbad)-1] ^= 0xff
+	_, err = ictx.Unseal(sbad)
+	requireBare(t, "initiator Unseal corrupted", err, nil)
+	hbad := append([]byte(nil), sealed...)
+	hbad[15] ^= 1 // the sequence number: reaches the header comparison (byte 4 is EC, refused earlier by length)
+	_, err = ictx.Unseal(hbad)
+	requireBare(t, "initiator Unseal altered header", err, nil)
+}
