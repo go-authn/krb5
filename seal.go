@@ -142,7 +142,7 @@ func (c *Context) Unseal(token []byte) ([]byte, error) {
 	}
 	plain, err := et.DecryptMessage(c.key.KeyValue, rotateLeft(data, h.rrc), keyusage.GSSAPI_INITIATOR_SEAL)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBadMIC, err)
+		return nil, ErrBadMIC
 	}
 	if len(plain) < sealHdrLen+int(h.ec) {
 		return nil, errShortToken
