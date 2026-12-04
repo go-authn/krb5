@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.2
+
+- `VerifyMIC`, `Unwrap` and `Unseal` no longer wrap the verifier's error: a
+  refused token returns the bare `ErrBadMIC`, whose text says nothing about
+  the value that was expected.
+
 ## v0.5.0
 
 Security audit 2026-11-21 (suspicions, go-authn/krb5). Breaking: behaviour

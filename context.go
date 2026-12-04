@@ -78,13 +78,15 @@ var ErrBadMIC = errors.New("krb5: bad message signature")
 // from one message will not verify against another.
 func (c *Context) VerifyMIC(msg, token []byte) error {
 	var mt gssapi.MICToken
+	// Verifier errors are never wrapped: the text of a verifier's error is
+	// attacker-visible, and must say nothing about the expected value.
 	if err := mt.Unmarshal(token, false); err != nil {
-		return fmt.Errorf("%w: %w", ErrBadMIC, err)
+		return ErrBadMIC
 	}
 	mt.Payload = msg
 	ok, err := mt.Verify(c.key, keyusage.GSSAPI_INITIATOR_SIGN)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrBadMIC, err)
+		return ErrBadMIC
 	}
 	if !ok {
 		return ErrBadMIC
@@ -120,14 +122,14 @@ var ErrSealed = errors.New("krb5: wrap token is sealed (sec=krb5p): read it with
 func (c *Context) Unwrap(token []byte) ([]byte, error) {
 	var wt gssapi.WrapToken
 	if err := wt.Unmarshal(token, false); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBadMIC, err)
+		return nil, ErrBadMIC
 	}
 	if wt.Flags&gssapi.MICTokenFlagSealed != 0 {
 		return nil, ErrSealed
 	}
 	ok, err := wt.Verify(c.key, keyusage.GSSAPI_INITIATOR_SEAL)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBadMIC, err)
+		return nil, ErrBadMIC
 	}
 	if !ok {
 		return nil, ErrBadMIC
