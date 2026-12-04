@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.6.2
+
+- Documentation and tests only. `Initiate` forwards the service ticket as the
+  KDC sent it (since v0.6.1), so a ticket the library decodes but would encode
+  differently (a UTF8String realm, an explicit kvno 0, an extra trailing
+  element) now goes out as received; the code comments say so and a test pins
+  it. New fuzz target `FuzzEncodeAPReq` with a committed corpus.
+
+## v0.6.1
+
+- `Initiate` builds the AP-REQ in 489 allocations instead of 785, 17% faster
+  than gokrb5's, by embedding the ticket DER it already holds (issue 42).
+
 ## v0.6.0
 
 The client side.

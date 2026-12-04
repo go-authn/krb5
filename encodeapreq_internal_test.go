@@ -3,6 +3,7 @@ package krb5
 import (
 	"bytes"
 	"context"
+	stdasn1 "encoding/asn1"
 	"errors"
 	"testing"
 
@@ -72,6 +73,114 @@ func TestEncodeAPReqReportsAMarshalFailure(t *testing.T) {
 	if _, err := encodeAPReq([]byte{0x61, 0x00}, &messages.APReq{}); err == nil {
 		t.Fatal("a failing encoder was not reported")
 	}
+}
+
+// TestEncodeAPReqForwardsTheTicketVerbatim pins the wire change of v0.6.1: a
+// ticket the library decodes but would encode differently (an extra element
+// inside the SEQUENCE) goes out exactly as received, not canonicalised.
+func TestEncodeAPReqForwardsTheTicketVerbatim(t *testing.T) {
+	f := startKDC(t)
+	c := f.client(t, nil)
+	tgt, err := c.TGTWithPassword(context.Background(), "alice", "alicepw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := c.ServiceTicket(context.Background(), tgt, "nfs/localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outer, inner stdasn1.RawValue
+	if _, err := stdasn1.Unmarshal(svc.Ticket, &outer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stdasn1.Unmarshal(outer.Bytes, &inner); err != nil {
+		t.Fatal(err)
+	}
+	extra := []byte{0xa9, 0x03, 0x02, 0x01, 0x00}
+	odd := derTLV(nil, 0x61, derTLV(nil, 0x30, append(append([]byte{}, inner.Bytes...), extra...)))
+	var tkt messages.Ticket
+	if err := tkt.Unmarshal(odd); err != nil {
+		t.Fatalf("the library refuses the extra element, so the shape no longer exercises the pass-through: %v", err)
+	}
+	sk := types.EncryptionKey{KeyType: svc.Key.EType, KeyValue: svc.Key.Value}
+	ap, err := messages.NewAPReq(tkt, sk, types.Authenticator{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := ap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := encodeAPReq(odd, &ap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(got, odd) {
+		t.Fatal("the ticket was not forwarded byte for byte")
+	}
+	if bytes.Equal(got, lib) {
+		t.Fatal("expected the library to canonicalise this ticket; the shape no longer exercises the pass-through")
+	}
+}
+
+// FuzzEncodeAPReq: whatever ticket bytes the credential cache holds,
+// encodeAPReq does not panic; a complete DER element comes out as one AP-REQ
+// (APPLICATION 14) carrying the ticket verbatim, anything else is the
+// library's answer.
+func FuzzEncodeAPReq(f *testing.F) {
+	for _, s := range [][]byte{
+		nil, {0x61}, {0x61, 0x00}, {0x62, 0x00}, {0x61, 0x00, 0x00},
+		{0x61, 0x05, 0x30, 0x03, 0xa9, 0x01, 0x00},
+		derTLV(nil, 0x61, derTLV(nil, 0x30, bytes.Repeat([]byte{1}, 200))),
+		derTLV(nil, 0x61, derTLV(nil, 0x30, bytes.Repeat([]byte{1}, 70000))),
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, ticket []byte) {
+		ap := messages.APReq{
+			PVNO:                   5,
+			MsgType:                14,
+			APOptions:              types.NewKrbFlags(),
+			EncryptedAuthenticator: types.EncryptedData{EType: 18, Cipher: []byte{1, 2, 3}},
+		}
+		types.SetFlag(&ap.APOptions, flags.APOptionMutualRequired)
+		got, err := encodeAPReq(ticket, &ap)
+		if !derComplete(ticket) {
+			want, werr := ap.Marshal()
+			if (err == nil) != (werr == nil) || !bytes.Equal(got, want) {
+				t.Fatalf("not a complete element, but the library's answer was not returned")
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rv stdasn1.RawValue
+		rest, uerr := stdasn1.Unmarshal(got, &rv)
+		if uerr != nil || len(rest) != 0 || rv.Class != stdasn1.ClassApplication || rv.Tag != 14 {
+			t.Fatalf("output is not one AP-REQ element: %v", uerr)
+		}
+		var seq stdasn1.RawValue
+		if _, err := stdasn1.Unmarshal(rv.Bytes, &seq); err != nil {
+			t.Fatalf("no SEQUENCE inside the AP-REQ: %v", err)
+		}
+		body := seq.Bytes
+		for tag := 0; tag < 5; tag++ {
+			var el stdasn1.RawValue
+			if body, err = stdasn1.Unmarshal(body, &el); err != nil || el.Class != stdasn1.ClassContextSpecific || el.Tag != tag {
+				t.Fatalf("field [%d] missing or misplaced: %v", tag, err)
+			}
+			if tag == 3 && !bytes.Equal(el.Bytes, ticket) {
+				t.Fatal("the ticket field is not the ticket verbatim")
+			}
+			if tag == 4 && len(el.Bytes) == 0 {
+				t.Fatal("the authenticator is missing")
+			}
+		}
+		if len(body) != 0 {
+			t.Fatal("bytes after the five AP-REQ fields")
+		}
+	})
 }
 
 // TestEncodeAPReqMatchesLibrary pins encodeAPReq to messages.APReq.Marshal on
