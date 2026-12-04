@@ -67,10 +67,52 @@ func wrapToken(mech asn1.ObjectIdentifier, tokID [2]byte, msg []byte) []byte {
 	// mech is one of the two constants splitToken returns, so marshalling it
 	// cannot fail; the error asn1.Marshal returns for it is not a path a caller
 	// could ever take, and pretending otherwise costs a branch nothing tests.
-	oid, _ := asn1.Marshal(mech)
-	b := append(oid, tokID[:]...)
-	b = append(b, msg...)
-	return asn1tools.AddASNAppTag(b, 0)
+	var oid []byte
+	switch {
+	case mech.Equal(mechKRB5):
+		oid = derKRB5
+	case mech.Equal(mechMSKRB5):
+		oid = derMSKRB5
+	default:
+		oid, _ = asn1.Marshal(mech)
+	}
+	// APPLICATION 0 header (tag 0x60, DER length), then the body, in one
+	// allocation: the framing is what AddASNAppTag produces, without its copies.
+	n := len(oid) + len(tokID) + len(msg)
+	var hdr [6]byte
+	hdr[0] = 0x60
+	h := 2
+	switch {
+	case n < 0x80:
+		hdr[1] = byte(n)
+	case n <= 0xff:
+		hdr[1], hdr[2], h = 0x81, byte(n), 3
+	case n <= 0xffff:
+		hdr[1], hdr[2], hdr[3], h = 0x82, byte(n>>8), byte(n), 4
+	case n <= 0xffffff:
+		hdr[1], hdr[2], hdr[3], hdr[4], h = 0x83, byte(n>>16), byte(n>>8), byte(n), 5
+	default:
+		hdr[1], hdr[2], hdr[3], hdr[4], hdr[5], h = 0x84, byte(n>>24), byte(n>>16), byte(n>>8), byte(n), 6
+	}
+	b := make([]byte, 0, h+n)
+	b = append(b, hdr[:h]...)
+	b = append(b, oid...)
+	b = append(b, tokID[:]...)
+	return append(b, msg...)
+}
+
+// DER of the two mechanism OIDs wrapToken frames with, computed once.
+var (
+	derKRB5   = mustMarshalOID(mechKRB5)
+	derMSKRB5 = mustMarshalOID(mechMSKRB5)
+)
+
+func mustMarshalOID(o asn1.ObjectIdentifier) []byte {
+	b, err := asn1.Marshal(o)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
 
 // randRead is crypto/rand.Read, replaceable so that a machine out of entropy
