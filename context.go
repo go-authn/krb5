@@ -24,6 +24,38 @@ type Context struct {
 	key       types.EncryptionKey
 	peerSeq   uint64
 	expires   time.Time
+
+	// initiator is true on the side that opened the context ([Client.Initiate]):
+	// it signs with the initiator's key usages and reads the acceptor's.
+	initiator bool
+	// acceptorSubkey is true when the context key is a subkey the acceptor
+	// asserted in its AP-REP; every token then says so (RFC 4121 §4.2.2).
+	acceptorSubkey bool
+}
+
+// usages are the RFC 4121 §2 key usages of one side: what it signs and seals
+// with, and what it checks the other side's tokens against.
+type usages struct{ signOut, signIn, sealOut, sealIn uint32 }
+
+func (c *Context) usages() usages {
+	if c.initiator {
+		return usages{keyusage.GSSAPI_INITIATOR_SIGN, keyusage.GSSAPI_ACCEPTOR_SIGN,
+			keyusage.GSSAPI_INITIATOR_SEAL, keyusage.GSSAPI_ACCEPTOR_SEAL}
+	}
+	return usages{keyusage.GSSAPI_ACCEPTOR_SIGN, keyusage.GSSAPI_INITIATOR_SIGN,
+		keyusage.GSSAPI_ACCEPTOR_SEAL, keyusage.GSSAPI_INITIATOR_SEAL}
+}
+
+// sentFlags are the flags this side's tokens carry, before Sealed.
+func (c *Context) sentFlags() byte {
+	var f byte
+	if !c.initiator {
+		f |= gssapi.MICTokenFlagSentByAcceptor
+	}
+	if c.acceptorSubkey {
+		f |= gssapi.MICTokenFlagAcceptorSubkey
+	}
+	return f
 }
 
 // Principal is who the client proved itself to be, in full Kerberos spelling
@@ -80,11 +112,11 @@ func (c *Context) VerifyMIC(msg, token []byte) error {
 	var mt gssapi.MICToken
 	// Verifier errors are never wrapped: the text of a verifier's error is
 	// attacker-visible, and must say nothing about the expected value.
-	if err := mt.Unmarshal(token, false); err != nil {
+	if err := mt.Unmarshal(token, c.initiator); err != nil {
 		return ErrBadMIC
 	}
 	mt.Payload = msg
-	ok, err := mt.Verify(c.key, keyusage.GSSAPI_INITIATOR_SIGN)
+	ok, err := mt.Verify(c.key, c.usages().signIn)
 	if err != nil {
 		return ErrBadMIC
 	}
@@ -94,18 +126,20 @@ func (c *Context) VerifyMIC(msg, token []byte) error {
 	return nil
 }
 
-// MIC signs msg as the acceptor and returns the token to send back.
+// MIC signs msg in this side's role (acceptor or initiator) and returns the
+// token to send to the peer.
 //
-// The key usage differs from the one [Context.VerifyMIC] checks — 23 here,
-// 25 there. That asymmetry is what stops a token this server produced from
-// being replayed back at it as though the client had signed it.
+// The key usage differs from the one [Context.VerifyMIC] checks: an acceptor
+// signs with 23 and verifies with 25, an initiator the reverse (RFC 4121 §2).
+// That asymmetry is what stops a token this side produced from being replayed
+// back at it as though the peer had signed it.
 func (c *Context) MIC(msg []byte) ([]byte, error) {
 	mt := gssapi.MICToken{
-		Flags:     gssapi.MICTokenFlagSentByAcceptor,
+		Flags:     c.sentFlags(),
 		SndSeqNum: 0,
 		Payload:   msg,
 	}
-	if err := mt.SetChecksum(c.key, keyusage.GSSAPI_ACCEPTOR_SIGN); err != nil {
+	if err := mt.SetChecksum(c.key, c.usages().signOut); err != nil {
 		return nil, fmt.Errorf("krb5: signing: %w", err)
 	}
 	return mt.Marshal()
@@ -121,13 +155,13 @@ var ErrSealed = errors.New("krb5: wrap token is sealed (sec=krb5p): read it with
 // Unwrap reads a wrap token the client sent and returns its payload.
 func (c *Context) Unwrap(token []byte) ([]byte, error) {
 	var wt gssapi.WrapToken
-	if err := wt.Unmarshal(token, false); err != nil {
+	if err := wt.Unmarshal(token, c.initiator); err != nil {
 		return nil, ErrBadMIC
 	}
 	if wt.Flags&gssapi.MICTokenFlagSealed != 0 {
 		return nil, ErrSealed
 	}
-	ok, err := wt.Verify(c.key, keyusage.GSSAPI_INITIATOR_SEAL)
+	ok, err := wt.Verify(c.key, c.usages().sealIn)
 	if err != nil {
 		return nil, ErrBadMIC
 	}
@@ -137,16 +171,17 @@ func (c *Context) Unwrap(token []byte) ([]byte, error) {
 	return wt.Payload, nil
 }
 
-// Wrap packages msg as the acceptor, signed but not encrypted.
+// Wrap packages msg in this side's role (acceptor or initiator), signed but not
+// encrypted.
 func (c *Context) Wrap(msg []byte) ([]byte, error) {
 	wt := gssapi.WrapToken{
-		Flags:     gssapi.MICTokenFlagSentByAcceptor,
+		Flags:     c.sentFlags(),
 		EC:        12,
 		RRC:       0,
 		SndSeqNum: 0,
 		Payload:   msg,
 	}
-	if err := wt.SetCheckSum(c.key, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil {
+	if err := wt.SetCheckSum(c.key, c.usages().sealOut); err != nil {
 		return nil, fmt.Errorf("krb5: wrapping: %w", err)
 	}
 	return wt.Marshal()

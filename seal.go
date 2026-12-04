@@ -8,7 +8,6 @@ import (
 
 	"github.com/jcmturner/gokrb5/v8/crypto"
 	"github.com/jcmturner/gokrb5/v8/gssapi"
-	"github.com/jcmturner/gokrb5/v8/iana/keyusage"
 )
 
 // Wrap tokens that carry confidentiality (RFC 4121 §4.2.6.2).
@@ -123,9 +122,9 @@ func (c *Context) Unseal(token []byte) ([]byte, error) {
 	if h.flags&gssapi.MICTokenFlagSealed == 0 {
 		return nil, ErrNotSealed
 	}
-	if h.flags&gssapi.MICTokenFlagSentByAcceptor != 0 {
+	if fromAcceptor := h.flags&gssapi.MICTokenFlagSentByAcceptor != 0; fromAcceptor != c.initiator {
 		// Our own token coming back at us.
-		return nil, fmt.Errorf("%w: sent by the acceptor", ErrBadMIC)
+		return nil, fmt.Errorf("%w: sent by this side", ErrBadMIC)
 	}
 	et, err := crypto.GetEtype(c.key.KeyType)
 	if err != nil {
@@ -140,7 +139,7 @@ func (c *Context) Unseal(token []byte) ([]byte, error) {
 	if min := et.GetConfounderByteSize() + et.GetHMACBitLength()/8; len(data) < min {
 		return nil, errShortToken
 	}
-	plain, err := et.DecryptMessage(c.key.KeyValue, rotateLeft(data, h.rrc), keyusage.GSSAPI_INITIATOR_SEAL)
+	plain, err := et.DecryptMessage(c.key.KeyValue, rotateLeft(data, h.rrc), c.usages().sealIn)
 	if err != nil {
 		return nil, ErrBadMIC
 	}
@@ -156,14 +155,15 @@ func (c *Context) Unseal(token []byte) ([]byte, error) {
 	return plain[:len(plain)-sealHdrLen-int(h.ec)], nil
 }
 
-// Seal produces a wrap token carrying confidentiality, as the acceptor.
+// Seal produces a wrap token carrying confidentiality, as this side of the
+// context (the acceptor's, or the initiator's after [Client.Initiate]).
 //
 // EC and RRC are zero, which is what MIT emits and what every implementation
 // accepts; a non-zero rotation buys nothing here and would only be code no
 // test reaches.
 func (c *Context) Seal(msg []byte) ([]byte, error) {
 	h := sealHeader{
-		flags: gssapi.MICTokenFlagSentByAcceptor | gssapi.MICTokenFlagSealed,
+		flags: c.sentFlags() | gssapi.MICTokenFlagSealed,
 		seq:   0,
 	}
 	plain := make([]byte, 0, len(msg)+sealHdrLen)
@@ -174,7 +174,7 @@ func (c *Context) Seal(msg []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("krb5: %w", err)
 	}
-	_, cipher, err := et.EncryptMessage(c.key.KeyValue, plain, keyusage.GSSAPI_ACCEPTOR_SEAL)
+	_, cipher, err := et.EncryptMessage(c.key.KeyValue, plain, c.usages().sealOut)
 	if err != nil {
 		return nil, fmt.Errorf("krb5: sealing: %w", err)
 	}
