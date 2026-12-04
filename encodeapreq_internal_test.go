@@ -132,6 +132,7 @@ func FuzzEncodeAPReq(f *testing.F) {
 		nil, {0x61}, {0x61, 0x00}, {0x62, 0x00}, {0x61, 0x00, 0x00},
 		{0x61, 0x05, 0x30, 0x03, 0xa9, 0x01, 0x00},
 		derTLV(nil, 0x61, derTLV(nil, 0x30, bytes.Repeat([]byte{1}, 200))),
+		derTLV(nil, 0x61, derTLV(nil, 0x30, bytes.Repeat([]byte{1}, 70000))),
 	} {
 		f.Add(s)
 	}
@@ -159,8 +160,25 @@ func FuzzEncodeAPReq(f *testing.F) {
 		if uerr != nil || len(rest) != 0 || rv.Class != stdasn1.ClassApplication || rv.Tag != 14 {
 			t.Fatalf("output is not one AP-REQ element: %v", uerr)
 		}
-		if !bytes.Contains(got, ticket) {
-			t.Fatal("the ticket is not in the output verbatim")
+		var seq stdasn1.RawValue
+		if _, err := stdasn1.Unmarshal(rv.Bytes, &seq); err != nil {
+			t.Fatalf("no SEQUENCE inside the AP-REQ: %v", err)
+		}
+		body := seq.Bytes
+		for tag := 0; tag < 5; tag++ {
+			var el stdasn1.RawValue
+			if body, err = stdasn1.Unmarshal(body, &el); err != nil || el.Class != stdasn1.ClassContextSpecific || el.Tag != tag {
+				t.Fatalf("field [%d] missing or misplaced: %v", tag, err)
+			}
+			if tag == 3 && !bytes.Equal(el.Bytes, ticket) {
+				t.Fatal("the ticket field is not the ticket verbatim")
+			}
+			if tag == 4 && len(el.Bytes) == 0 {
+				t.Fatal("the authenticator is missing")
+			}
+		}
+		if len(body) != 0 {
+			t.Fatal("bytes after the five AP-REQ fields")
 		}
 	})
 }

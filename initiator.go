@@ -219,12 +219,13 @@ func derComplete(b []byte) bool {
 // again, which was most of the allocations of building an AP-REQ. A ticket
 // that is not one complete DER element goes through the library's encoder.
 //
-// The ticket is forwarded byte for byte, as the KDC sent it (an MIT client does
-// the same). For a canonical ticket that is what the library would write; for a
+// The ticket is forwarded byte for byte, as the KDC sent it (MIT's client does
+// not: it decodes and re-encodes the ticket). For a canonical ticket that is what the library would write; for a
 // ticket the library decodes but encodes differently (a UTF8String realm, an
 // explicit kvno 0, an extra trailing element) the AP-REQ differs from
 // APReq.Marshal's. Since v0.6.1 those bytes go out as received instead of
-// cleaned up; the acceptor decodes them either way. Whoever writes the
+// cleaned up; gokrb5's decoder, which is what this package's acceptor uses,
+// accepts all three, and no other acceptor was tried. Whoever writes the
 // credential cache can therefore carry extra cleartext inside the ticket, up to
 // [MaxKDCMessage], to the acceptor; the client takes no decision from it. A test
 // pins the pass-through.
