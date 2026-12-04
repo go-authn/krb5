@@ -101,14 +101,21 @@ nothing is vendored. Not implemented: delegation and channel bindings.
 - A keytab miss in the acceptor can name the key version and type it looked
   for in the error text.
 
-Against gokrb5 on the same loopback KDC, allocations per operation (exact; no
-timing is published yet, the host was above the fleet's load limit and the idle
-benchmark host was unreachable):
+Against gokrb5 on the same loopback KDC, allocations per operation (exact; the
+flow count moves by a few between runs):
 
 | Operation | ours | gokrb5 |
 |---|---|---|
-| AP-REQ build | 785 allocs, 41864 B | 701 allocs, 37576 B |
-| AS + TGS + AP-REQ | 8613 allocs, 620718 B | 8165 allocs, 408902 B |
+| AP-REQ build | 489 allocs, 27517 B | 701 allocs, 37576 B |
+| AS + TGS + AP-REQ | 8320 allocs, 604976 B | 8169 allocs, 407792 B |
+
+Time per operation, medians of 10 interleaved rounds on one core (x86_64, Go
+1.27.4, `taskset -c 13`, `GOMAXPROCS=1`, 1-minute load under 2), v0.6.1:
+
+| Operation | ours | gokrb5 |
+|---|---|---|
+| AP-REQ build | 19656 ns | 23822 ns |
+| AS + TGS + AP-REQ | 1486362 ns | 2659811 ns |
 
 The AP-REQ rows are not like for like: our authenticator carries a fresh
 subkey and gokrb5's `spnego.NewKRB5TokenAPREQ` builds its authenticator without
