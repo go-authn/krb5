@@ -67,7 +67,14 @@ func (i *Initiator) Token() []byte { return i.token }
 // (RFC 4121 §4.2.2); either way it is a type from the client's allow-list, so a
 // peer cannot steer the context onto a weaker cipher than the one the
 // credential itself uses.
-func (c *Client) Initiate(svc *Credential) (*Initiator, error) {
+func (c *Client) Initiate(svc *Credential) (in *Initiator, err error) {
+	// The ticket and the messages built from it are decoded by gokrb5, which
+	// panics on some malformed input; a panic is a refusal, not a crash.
+	defer func() {
+		if r := recover(); r != nil {
+			in, err = nil, malformed("service ticket: decoder panic: %v", r)
+		}
+	}()
 	if svc == nil || len(svc.Ticket) == 0 {
 		return nil, refuse("no service ticket")
 	}

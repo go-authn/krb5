@@ -281,8 +281,16 @@ func TestFinishAPRepRefusals(t *testing.T) {
 		want  string
 		is    error
 	}{
-		"not a token":      {func(*Initiator) []byte { return []byte{1, 2, 3} }, "", ErrNotAToken},
-		"empty":            {func(*Initiator) []byte { return nil }, "", ErrNotAToken},
+		// not a token at all: refused while splitting, before any token id exists
+		"not a token": {func(*Initiator) []byte { return []byte{1, 2, 3} }, ErrNotAToken.Error() + ": ", ErrNotAToken},
+		"empty":       {func(*Initiator) []byte { return nil }, ErrNotAToken.Error() + ": ", ErrNotAToken},
+		"garbage plaintext": {func(*Initiator) []byte {
+			ed, err := sealFor(sk, []byte{1, 2, 3}, keyusage.AP_REP_ENCPART)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return aprepWith(t, ed)
+		}, "AP-REP", ErrMalformed},
 		"the AP-REQ again": {func(in *Initiator) []byte { return in.Token() }, "token id 0100", ErrNotAToken},
 		"huge":             {func(*Initiator) []byte { return make([]byte, MaxKDCMessage+1) }, "larger than", ErrMalformed},
 		"garbage AP-REP": {func(*Initiator) []byte {
