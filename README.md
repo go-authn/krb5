@@ -13,9 +13,9 @@ ctx, apRep, err := a.Accept(token)   // apRep goes back to the client
 fmt.Println(ctx.Principal())         // alice@EXAMPLE.ORG — an authenticated answer
 ```
 
-The acceptor half holds a keytab (the client half is described below), verifies
-the AP-REQ a client presents, answers with the AP-REP that proves the service is genuine, and then signs and verifies messages under the
-session key. It never talks to a KDC and never issues a ticket, so whose
+The acceptor half holds a keytab (the client half is described below),
+verifies the AP-REQ a client presents, answers with the AP-REP that proves the
+service is genuine, and then signs and verifies messages under the session key. It never talks to a KDC and never issues a ticket, so whose
 tickets it accepts is somebody else's decision: MIT, Heimdal, Active Directory
 and FreeIPA all produce tickets it verifies.
 
@@ -71,10 +71,11 @@ sc, _ := in.Finish(reply)                              // the acceptor's AP-REP
 integrity and confidentiality, with a fresh subkey; `Finish` accepts the reply
 only if it decrypts under the ticket's session key and repeats our own time and
 microseconds, so an impostor without the service key is refused with
-`ErrMutualAuth`. The `Context` it returns signs, seals and checks in both roles
-(MIC, Wrap, Seal), but see the limit on replay below, and the context key is never of a type the credential could
-not itself use: the allow-list (AES by default) applies to the acceptor's subkey
-too. Every reply is size-bounded before it is decoded, and a panic in a gokrb5
+`ErrMutualAuth` (other refusals, such as an oversized or malformed reply, have
+their own errors). The `Context` it returns signs, seals and checks in both
+roles (MIC, Wrap, Seal), but see the limit on replay below, and the context key
+is never of a type the credential could not itself use: the allow-list (AES by
+default) applies to the acceptor's subkey too. Every reply is size-bounded before it is decoded, and a panic in a gokrb5
 decoder becomes `ErrMalformed`. Tested against MIT krb5 in both directions.
 
 Messages and cryptography come from gokrb5, as in the acceptor and the KDC;
@@ -91,11 +92,12 @@ nothing is vendored. Not implemented: delegation and channel bindings.
   detection is not.
 - A negative AP-REP sequence number is refused by the initiator.
 - Session keys of non-AES types (rc4-hmac, des3) get RFC 4121 tokens when the
-  caller adds them to the allowed types, although that RFC defines the tokens
-  for the AES types.
+  caller adds them to the allowed types, although that RFC
+  defines the tokens for the AES types and also covers des3 and rc4. The
+  acceptor has no such allow-list, so the limit is wider there.
 - Either Kerberos mechanism OID is accepted on input, whichever the peer used.
-- A keytab miss in the acceptor can name the key version and type the keytab
-  holds in the error text.
+- A keytab miss in the acceptor can name the key version and type it looked
+  for in the error text.
 
 Against gokrb5 on the same loopback KDC, allocations per operation (exact; no
 timing is published yet, the host was above the fleet's load limit and the idle
