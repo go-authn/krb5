@@ -13,8 +13,7 @@ ctx, apRep, err := a.Accept(token)   // apRep goes back to the client
 fmt.Println(ctx.Principal())         // alice@EXAMPLE.ORG — an authenticated answer
 ```
 
-This is the **acceptor** half of Kerberos and only that half. It holds a
-keytab, verifies the AP-REQ a client presents, answers with the AP-REP that
+The acceptor half holds a keytab (the client half is described below), verifies the AP-REQ a client presents, answers with the AP-REP that
 proves the service is genuine, and then signs and verifies messages under the
 session key. It never talks to a KDC and never issues a ticket, so whose
 tickets it accepts is somebody else's decision: MIT, Heimdal, Active Directory
@@ -58,7 +57,36 @@ sets `GSS_C_MUTUAL_FLAG` and offers no way to turn it off — so a service that
 cannot produce an AP-REP completes no context at all. Building it is most of
 what this package adds; gokrb5 does the ticket decryption underneath.
 
-## Credential files (client side, unreleased)
+## The client side (v0.6.0)
+
+```go
+c, _ := krb5.NewClient(krb5.ClientConfig{Realm: "EXAMPLE.ORG", KDCs: []string{"kdc.example.org:88"}})
+tgt, _ := c.TGTWithPassword(ctx, "alice", pw)          // AS exchange (or TGTWithKeytab)
+svc, _ := c.ServiceTicket(ctx, tgt, "nfs/host.example.org") // TGS exchange
+in, _ := c.Initiate(svc)                               // send in.Token()
+sc, _ := in.Finish(reply)                              // the acceptor's AP-REP
+```
+
+`Initiate` builds the RFC 4121 AP-REQ asking for mutual authentication,
+integrity and confidentiality, with a fresh subkey; `Finish` accepts the reply
+only if it decrypts under the ticket's session key and repeats our own time and
+microseconds, so an impostor without the service key is refused with
+`ErrMutualAuth`. The `Context` it returns works in both roles (MIC, Wrap, Seal
+and their checks), and the context key is never of a type the credential could
+not itself use: the allow-list (AES by default) applies to the acceptor's subkey
+too. Every reply is size-bounded before it is decoded, and a panic in a gokrb5
+decoder becomes `ErrMalformed`. Tested against MIT krb5 in both directions.
+
+Messages and cryptography come from gokrb5, as in the acceptor and the KDC;
+nothing is vendored. Known hardening items are tracked in issue 39. Not
+implemented: delegation and channel bindings.
+
+Against gokrb5 on the same loopback KDC, building the AP-REQ allocates about
+12 % more (785 vs 701 allocations: we add the subkey RFC 4121 asks for) and is
+being measured on an idle host; the timings will be published with the
+benchmark (`bench_client_internal_test.go`), not before.
+
+## Credential files
 
 `ParseCCache` / `LoadCCache` read an MIT FILE credential cache (versions 3
 and 4) and `ParseKeytab` / `LoadKeytab` read an MIT keytab (0x0501, 0x0502).
@@ -72,7 +100,8 @@ with a quarter of the allocations (46 vs 208).
 
 ## What it does not do
 
-**Nothing a KDC does.** No AS-REQ, no TGS-REQ, no principal database.
+**Nothing a KDC does.** It asks a KDC for tickets but never issues one, and
+holds no principal database.
 
 `Unwrap` still refuses a SEALED token, with a distinct error: a caller reading
 an integrity-only token must not be handed ciphertext that reads like a
