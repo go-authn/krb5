@@ -52,18 +52,24 @@ func startKDC(t testing.TB) *kdcFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The KDC listens on one port for both UDP and TCP. Ask the OS for the
+	// TCP port first, then bind UDP to the same number: on Windows the
+	// UDP allocator hands out sequential ports, so a UDP-first loop can
+	// land all its attempts inside one TCP excluded port range (netsh int
+	// ipv4 show excludedportrange) and fail every time with WSAEACCES.
+	// An ephemeral TCP port is never inside an excluded TCP range.
 	var pc net.PacketConn
 	var ln net.Listener
 	for i := 0; i < 50; i++ {
-		pc, err = net.ListenPacket("udp", "127.0.0.1:0")
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
-		ln, err = net.Listen("tcp", pc.LocalAddr().String())
+		pc, err = net.ListenPacket("udp", ln.Addr().String())
 		if err == nil {
 			break
 		}
-		pc.Close()
+		ln.Close()
 	}
 	if err != nil {
 		t.Fatal(err)
