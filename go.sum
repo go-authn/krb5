@@ -3,8 +3,8 @@ github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/go-authn/directory v0.17.0 h1:Y8rk7wzT45Hc7oDDfwK53YH+bG+i4U83ZDxMRf4hTek=
 github.com/go-authn/directory v0.17.0/go.mod h1:+aKPTcGBp/0X+1JFX6EGd9wa/b4t+D9DbZ6X0jltbh4=
-github.com/go-authn/kdc v0.13.0 h1:qJeV9PfrvjXjSaoKsxgrSYm5V8x9SlXDDRzexsMng0U=
-github.com/go-authn/kdc v0.13.0/go.mod h1:a8d6FtthL7m3VCKAIkpV9EhW7Q0u0TMreqRSX49iFs4=
+github.com/go-authn/kdc v0.13.3 h1:eaVkAk97h23ZcdBzVB/JzToN3kjfo/ts+0gnS0K9MOY=
+github.com/go-authn/kdc v0.13.3/go.mod h1:RyO8wNHNblLh79YJ6bFI6n0+IGwWPpe9Nb84O/MGceY=
 github.com/gorilla/securecookie v1.1.1 h1:miw7JPhV+b/lAHSXz4qd/nN9jRiAFV5FwjeKyCS8BvQ=
 github.com/gorilla/securecookie v1.1.1/go.mod h1:ra0sb63/xPlUeL+yeDciTfxMRAA+MP+HVt/4epWDjd4=
 github.com/gorilla/sessions v1.2.1 h1:DHd3rPN5lE3Ts3D8rKkQ8x/0kqfeNmBAaiSi+o7FsgI=
